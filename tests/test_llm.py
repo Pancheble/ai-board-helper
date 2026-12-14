@@ -32,12 +32,39 @@ def test_fake_client_embeds_and_chats() -> None:
 
 def test_missing_key_explains_how_to_set_it(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    monkeypatch.delenv("OPENAI_BASE_URL", raising=False)
     with pytest.raises(LLMError, match="OPENAI_API_KEY"):
         load_llm()
 
 
+def test_base_url_defaults_to_openai(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    monkeypatch.delenv("OPENAI_BASE_URL", raising=False)
+    client = load_llm()
+    assert isinstance(client, OpenAIClient)
+    assert client.base_url == "https://api.openai.com/v1"
+
+
+def test_local_base_url_works_without_key(monkeypatch: pytest.MonkeyPatch) -> None:
+    sent: list[str | None] = []
+
+    def fake_urlopen(req: urllib.request.Request, timeout: float) -> FakeResponse:
+        sent.append(req.get_header("Authorization"))
+        assert req.full_url == "http://localhost:11434/v1/embeddings"
+        return FakeResponse({"data": [{"index": 0, "embedding": [1.0]}]})
+
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    monkeypatch.setenv("OPENAI_BASE_URL", "http://localhost:11434/v1/")
+    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+
+    client = load_llm()
+    assert client.embed(["a"]) == [[1.0]]
+    assert sent == [None]  # 키가 없으면 Authorization 헤더도 보내지 않는다
+
+
 def test_env_sets_models(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    monkeypatch.delenv("OPENAI_BASE_URL", raising=False)
     monkeypatch.setenv("OPENAI_CHAT_MODEL", "chat-x")
     monkeypatch.setenv("OPENAI_EMBEDDING_MODEL", "emb-x")
     client = load_llm()
@@ -113,6 +140,7 @@ def test_ask_prints_answer(tmp_path: Any, monkeypatch: pytest.MonkeyPatch) -> No
 
 def test_ask_without_key_stops_with_message(tmp_path: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    monkeypatch.delenv("OPENAI_BASE_URL", raising=False)
     app = create_app(str(tmp_path / "t.db"))
     result = app.test_cli_runner().invoke(args=["ask", "질문"])
     assert result.exit_code != 0

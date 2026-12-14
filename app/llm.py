@@ -63,17 +63,17 @@ class OpenAIClient:
         self.api_key = api_key
         self.chat_model = chat_model
         self.embedding_model = embedding_model
-        self.base_url = base_url
+        self.base_url = base_url.rstrip("/")
 
     def _post(self, path: str, body: dict[str, Any]) -> dict[str, Any]:
         # 표준 라이브러리만 쓴다. 키는 헤더로만 보내고 오류 메시지에는 넣지 않는다.
+        headers = {"Content-Type": "application/json"}
+        if self.api_key:  # 로컬 서버(Ollama 등)는 키가 없어도 된다
+            headers["Authorization"] = f"Bearer {self.api_key}"
         req = urllib.request.Request(
             self.base_url + path,
             data=json.dumps(body).encode("utf-8"),
-            headers={
-                "Authorization": f"Bearer {self.api_key}",
-                "Content-Type": "application/json",
-            },
+            headers=headers,
             method="POST",
         )
         try:
@@ -111,15 +111,22 @@ class OpenAIClient:
 
 
 def load_llm() -> LLMClient:
-    """환경 변수에서 설정을 읽어 OpenAI 클라이언트를 만든다. 키가 없으면 설명과 함께 멈춘다."""
+    """환경 변수에서 설정을 읽어 OpenAI 호환 클라이언트를 만든다.
+
+    OPENAI_BASE_URL을 기본값(OpenAI)이 아닌 곳으로 바꾸면 로컬 서버로 보고 키 없이 쓴다.
+    기본 주소에서 키가 없으면 설명과 함께 멈춘다.
+    """
     api_key = os.environ.get("OPENAI_API_KEY", "").strip()
-    if not api_key:
+    base_url = os.environ.get("OPENAI_BASE_URL", "").strip() or OPENAI_BASE_URL
+    if not api_key and base_url == OPENAI_BASE_URL:
         raise LLMError(
             "OPENAI_API_KEY 환경 변수가 없어요. 셸에서 export OPENAI_API_KEY=... 로 "
-            "설정한 뒤 다시 실행해 주세요. 키는 코드나 저장소에 넣지 마세요."
+            "설정한 뒤 다시 실행해 주세요. 키는 코드나 저장소에 넣지 마세요. "
+            "Ollama 같은 로컬 서버를 쓰려면 OPENAI_BASE_URL을 설정하세요."
         )
     return OpenAIClient(
         api_key=api_key,
+        base_url=base_url,
         chat_model=os.environ.get("OPENAI_CHAT_MODEL", DEFAULT_CHAT_MODEL),
         embedding_model=os.environ.get("OPENAI_EMBEDDING_MODEL", DEFAULT_EMBEDDING_MODEL),
     )
