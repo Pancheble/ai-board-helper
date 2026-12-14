@@ -12,8 +12,12 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
-Runner = Callable[[sqlite3.Connection, dict[str, Any]], dict[str, Any]]
+from app.llm import LLMClient
+
+# llm은 LLM을 쓰는 tool만 본다. 호출하는 쪽(Agent 등)이 call_tool에 넘긴다. 없으면 None.
+Runner = Callable[[sqlite3.Connection, dict[str, Any], LLMClient | None], dict[str, Any]]
 DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
+SUGGEST_TAGS_LIMIT = 5  # 태그 후보 개수 상한(계약: 최대 5개)
 
 
 class ToolError(Exception):
@@ -101,14 +105,18 @@ def validate(tool: Tool, args: Any) -> dict[str, Any]:
 
 
 def call_tool(
-    db: sqlite3.Connection, name: str, args: Any, agent_run_id: int | None = None
+    db: sqlite3.Connection,
+    name: str,
+    args: Any,
+    agent_run_id: int | None = None,
+    llm: LLMClient | None = None,
 ) -> dict[str, Any]:
     """tool 하나를 검사하고 실행한 뒤 호출 로그를 남긴다. 결과나 {"error": ...}를 돌려준다."""
     try:
         tool = TOOLS.get(name)
         if tool is None:
             raise ToolError("VALIDATION_ERROR", f"없는 tool이에요: {name}")
-        out = tool.run(db, validate(tool, args))
+        out = tool.run(db, validate(tool, args), llm)
     except ToolError as e:
         out = {"error": {"code": e.code, "message": e.message}}
     except Exception:  # noqa: BLE001 - 예상 못 한 실패도 같은 모양으로 돌려주는 게 목적
@@ -139,7 +147,9 @@ def search_check(args: dict[str, Any]) -> str | None:
     return None
 
 
-def search_posts(db: sqlite3.Connection, args: dict[str, Any]) -> dict[str, Any]:
+def search_posts(
+    db: sqlite3.Connection, args: dict[str, Any], llm: LLMClient | None
+) -> dict[str, Any]:
     # ponytail: 게시글을 전부 읽고 파이썬에서 거른다. 글이 수천 개를 넘으면 SQL LIKE와 인덱스로 바꾼다.
     posts = []
     for row in db.execute("SELECT * FROM posts ORDER BY created_at DESC, id DESC"):
@@ -161,7 +171,7 @@ def search_posts(db: sqlite3.Connection, args: dict[str, Any]) -> dict[str, Any]
     return {"posts": posts}
 
 
-def get_post(db: sqlite3.Connection, args: dict[str, Any]) -> dict[str, Any]:
+def get_post(db: sqlite3.Connection, args: dict[str, Any], llm: LLMClient | None) -> dict[str, Any]:
     row = db.execute("SELECT * FROM posts WHERE id = ?", (args["post_id"],)).fetchone()
     if row is None:
         raise ToolError("NOT_FOUND", "게시글을 찾을 수 없어요")
@@ -197,11 +207,67 @@ register(
         check=search_check,
     )
 )
+
+
+def suggest_tags(
+    db: sqlite3.Connection, args: dict[str, Any], llm: LLMClient | None
+) -> dict[str, Any]:
+    if llm is None:
+        raise ToolError("INTERNAL_ERROR", "LLM이 연결되지 않았어요")
+    # ponytail: 기존 태그를 전부 프롬프트에 넣는다. 태그가 수백 개를 넘으면 빈도순 상위만 넣는다.
+    existing = sorted(
+        {t for row in db.execute("SELECT tags FROM posts") for t in json.loads(row["tags"])}
+    )
+    reply = (
+        llm.chat(
+            [
+                {
+                    "role": "system",
+                    "content": (
+                        f"게시글에 맞는 태그를 최대 {SUGGEST_TAGS_LIMIT}개 고르세요. "
+                        "기존 태그 중 맞는 것을 먼저 고르고, 없으면 새 태그를 만드세요. "
+                        'JSON {"tags": [...]} 으로만 답하세요.\n'
+                        f"기존 태그: {json.dumps(existing, ensure_ascii=False)}"
+                    ),
+                },
+                {
+                    "role": "user",
+                    "content": json.dumps(
+                        {"title": args["title"], "body": args["body"]}, ensure_ascii=False
+                    ),
+                },
+            ]
+        ).content
+        or ""
+    )
+    try:
+        picked = json.loads(reply)["tags"]
+    except (json.JSONDecodeError, KeyError, TypeError) as e:
+        raise ToolError("INTERNAL_ERROR", "태그 후보를 읽지 못했어요") from e
+    if not isinstance(picked, list) or not all(isinstance(t, str) for t in picked):
+        raise ToolError("INTERNAL_ERROR", "태그 후보를 읽지 못했어요")
+    unique = list(dict.fromkeys(t.strip() for t in picked if t.strip()))
+    old = [t for t in unique if t in existing]
+    new = [t for t in unique if t not in existing]
+    return {"tags": (old + new)[:SUGGEST_TAGS_LIMIT]}
+
+
 register(
     Tool(
         name="get_post",
         description="게시글 ID 하나의 본문과 댓글을 준다.",
         params={"post_id": Param("int", required=True, minimum=1)},
         run=get_post,
+    )
+)
+register(
+    Tool(
+        name="suggest_tags",
+        description="제목과 본문에 맞는 태그 후보를 준다. 기존 태그를 먼저 낸다.",
+        params={
+            "title": Param("str", required=True),
+            "body": Param("str", required=True),
+        },
+        run=suggest_tags,
     )
 )
