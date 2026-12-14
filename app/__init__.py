@@ -48,6 +48,15 @@ CREATE TABLE IF NOT EXISTS chunks (
     embedding BLOB NOT NULL,
     created_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS tool_calls (
+    id INTEGER PRIMARY KEY,
+    tool_name TEXT NOT NULL,
+    input TEXT NOT NULL,
+    status TEXT NOT NULL CHECK (status IN ('success', 'error')),
+    error_code TEXT,
+    agent_run_id INTEGER,
+    created_at TEXT NOT NULL
+);
 """
 
 FIELD_MESSAGES = {
