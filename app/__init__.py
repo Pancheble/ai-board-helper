@@ -20,6 +20,7 @@ from flask import (
 )
 from flask.typing import ResponseReturnValue
 
+from app.agent import run_agent
 from app.llm import LLMClient, LLMError, load_llm
 from app.rag import DEFAULT_MIN_SCORE, DEFAULT_TOP_K, reindex_post, search
 from app.seed import seed_board
@@ -55,6 +56,25 @@ CREATE TABLE IF NOT EXISTS tool_calls (
     status TEXT NOT NULL CHECK (status IN ('success', 'error')),
     error_code TEXT,
     agent_run_id INTEGER,
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS agent_runs (
+    id INTEGER PRIMARY KEY,
+    request TEXT NOT NULL,
+    request_type TEXT NOT NULL CHECK (
+        request_type IN ('board_qa', 'duplicate_check', 'writing_help', 'thread_summary')
+    ),
+    answer TEXT,
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS agent_steps (
+    id INTEGER PRIMARY KEY,
+    run_id INTEGER NOT NULL REFERENCES agent_runs(id),
+    step_no INTEGER NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('classify', 'tool', 'rag', 'final')),
+    tool_name TEXT,
+    input TEXT NOT NULL,
+    result_summary TEXT,
     created_at TEXT NOT NULL
 );
 """
@@ -339,6 +359,32 @@ def create_app(db_path: str | None = None, llm: LLMClient | None = None) -> Flas
         if not text:
             return api_error("VALIDATION_ERROR", "질문을 입력해 주세요", 400)
         return jsonify(answer_question(text))
+
+    @app.post("/api/agent/run")
+    def api_agent_run() -> ResponseReturnValue:
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict):
+            return api_error("VALIDATION_ERROR", "요청 본문은 JSON 객체여야 해요", 400)
+        text = data.get("request")
+        text = text.strip() if isinstance(text, str) else ""
+        if not text:
+            return api_error("VALIDATION_ERROR", "요청을 입력해 주세요", 400)
+        post_id = data.get("post_id")
+        if post_id is not None and (
+            isinstance(post_id, bool) or not isinstance(post_id, int) or post_id < 1
+        ):
+            return api_error("VALIDATION_ERROR", "post_id는 1 이상의 정수여야 해요", 400)
+        draft = data.get("draft")
+        if draft is not None and not (
+            isinstance(draft, dict)
+            and isinstance(draft.get("title"), str)
+            and isinstance(draft.get("body"), str)
+            and isinstance(draft.get("tags", []), list)
+        ):
+            return api_error(
+                "VALIDATION_ERROR", "draft는 title, body, tags를 가진 객체여야 해요", 400
+            )
+        return jsonify(run_agent(get_db(), llm_client(), text, post_id, draft))
 
     @app.route("/ask", methods=["GET", "POST"])
     def ask_page() -> ResponseReturnValue:
