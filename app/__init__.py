@@ -1,4 +1,5 @@
 import json
+import os
 import sqlite3
 from collections.abc import Mapping
 from contextlib import closing
@@ -20,7 +21,7 @@ from flask import (
 from flask.typing import ResponseReturnValue
 
 from app.llm import LLMClient, LLMError, load_llm
-from app.rag import reindex_post
+from app.rag import DEFAULT_MIN_SCORE, DEFAULT_TOP_K, reindex_post, search
 from app.seed import seed_board
 
 SCHEMA = """
@@ -191,6 +192,14 @@ def save_post(fields: dict[str, Any]) -> int:
     return cur.lastrowid
 
 
+def rag_top_k() -> int:
+    return int(os.environ.get("RAG_TOP_K", DEFAULT_TOP_K))
+
+
+def rag_min_score() -> float:
+    return float(os.environ.get("RAG_MIN_SCORE", DEFAULT_MIN_SCORE))
+
+
 def api_error(code: str, message: str, status: int) -> ResponseReturnValue:
     return jsonify({"error": {"code": code, "message": message}}), status
 
@@ -280,6 +289,44 @@ def create_app(db_path: str | None = None, llm: LLMClient | None = None) -> Flas
             return api_error("VALIDATION_ERROR", str(e), 400)
         row = save_comment(post_id, fields)
         return jsonify({**comment_json(row), "post_id": post_id}), 201
+
+    @app.post("/api/rag/ask")
+    def api_ask() -> ResponseReturnValue:
+        data = request.get_json(silent=True)
+        question = data.get("question") if isinstance(data, dict) else None
+        text = question.strip() if isinstance(question, str) else ""
+        if not text:
+            return api_error("VALIDATION_ERROR", "질문을 입력해 주세요", 400)
+        db = get_db()
+        llm = llm_client()
+        min_score = rag_min_score()
+        hits = [h for h in search(db, llm, text, rag_top_k()) if h.score >= min_score]
+        if not hits:
+            # 근거가 약하면 LLM을 부르지 않는다.
+            return jsonify(
+                {
+                    "answer": "근거가 부족해서 답할 수 없어요. 게시판에 관련 글이 없어요.",
+                    "evidence_found": False,
+                    "sources": [],
+                }
+            )
+        sources = []
+        context = []
+        for h in hits:
+            row = fetch_post(h.post_id)
+            assert row is not None
+            sources.append({"post_id": h.post_id, "title": row["title"]})
+            context.append(f"[게시글 {h.post_id}] {row['title']}\n{h.text}")
+        reply = llm.chat(
+            [
+                {
+                    "role": "system",
+                    "content": "게시판 글 내용만 근거로 질문에 답해. 내용에 없으면 모른다고 해.",
+                },
+                {"role": "user", "content": "\n\n".join(context) + f"\n\n질문: {text}"},
+            ]
+        )
+        return jsonify({"answer": reply.content or "", "evidence_found": True, "sources": sources})
 
     @app.cli.command("seed")
     def seed_command() -> None:

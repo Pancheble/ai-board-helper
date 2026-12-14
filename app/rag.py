@@ -1,12 +1,16 @@
 import json
+import math
 import sqlite3
 import struct
+from dataclasses import dataclass
 from datetime import datetime
 
 from app.llm import LLMClient
 
 CHUNK_SIZE = 500
 CHUNK_OVERLAP = 50
+DEFAULT_TOP_K = 5
+DEFAULT_MIN_SCORE = 0.3
 
 
 def make_document(title: str, tags: list[str], body: str, comments: list[str]) -> str:
@@ -55,3 +59,33 @@ def reindex_post(db: sqlite3.Connection, llm: LLMClient, post_id: int) -> None:
             for i, (chunk, vec) in enumerate(zip(chunks, vectors, strict=True))
         ],
     )
+
+
+def unpack_embedding(blob: bytes) -> list[float]:
+    return list(struct.unpack(f"{len(blob) // 4}f", blob))
+
+
+def cosine(a: list[float], b: list[float]) -> float:
+    norm = math.sqrt(sum(x * x for x in a)) * math.sqrt(sum(y * y for y in b))
+    if norm == 0:
+        return 0.0
+    return sum(x * y for x, y in zip(a, b, strict=True)) / norm
+
+
+@dataclass
+class Hit:
+    post_id: int
+    score: float
+    text: str  # 그 글에서 가장 가까운 청크
+
+
+def search(db: sqlite3.Connection, llm: LLMClient, question: str, top_k: int) -> list[Hit]:
+    """질문과 청크 전부를 코사인 유사도로 비교하고, 글마다 제일 가까운 청크 점수로 상위 k개 글을 고른다(ADR-0001)."""
+    query = llm.embed([question])[0]
+    best: dict[int, Hit] = {}
+    for row in db.execute("SELECT post_id, text, embedding FROM chunks"):
+        score = cosine(query, unpack_embedding(row["embedding"]))
+        hit = best.get(row["post_id"])
+        if hit is None or score > hit.score:
+            best[row["post_id"]] = Hit(row["post_id"], score, row["text"])
+    return sorted(best.values(), key=lambda h: h.score, reverse=True)[:top_k]
