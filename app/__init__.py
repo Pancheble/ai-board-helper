@@ -18,6 +18,8 @@ from flask import (
 )
 from flask.typing import ResponseReturnValue
 
+from app.seed import seed_board
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS posts (
     id INTEGER PRIMARY KEY,
@@ -253,5 +255,10 @@ def create_app(db_path: str | None = None) -> Flask:
             return api_error("VALIDATION_ERROR", str(e), 400)
         row = save_comment(post_id, fields)
         return jsonify({**comment_json(row), "post_id": post_id}), 201
+
+    @app.cli.command("seed")
+    def seed_command() -> None:
+        """게시글 seed 30개를 넣는다. 같은 제목은 넘어간다."""
+        print(f"게시글 {seed_board(get_db())}개를 넣었어요")
 
     return app
