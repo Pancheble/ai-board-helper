@@ -10,8 +10,8 @@ from app.llm import LLMClient
 CHUNK_SIZE = 500
 CHUNK_OVERLAP = 50
 DEFAULT_TOP_K = 5
-# nomic-embed-text 실측(PR #39): 무관한 질문의 1위 점수는 0.74~0.84, 관련 글은 0.85~0.95(0.815 한 건 빼고)
-DEFAULT_MIN_SCORE = 0.85
+# OpenAI 기본값. nomic-embed-text는 0.85(PR #39 실측: 무관한 질문 1위 0.74~0.84, 관련 글 0.85~0.95)
+DEFAULT_MIN_SCORE = 0.3
 
 
 def make_document(title: str, tags: list[str], body: str, comments: list[str]) -> str:

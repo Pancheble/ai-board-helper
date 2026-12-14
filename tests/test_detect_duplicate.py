@@ -35,14 +35,11 @@ def add_post(app: Any, llm: KeywordLLM, title: str) -> int:
         return cur.lastrowid
 
 
-def test_similar_posts_come_first_with_scores(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setenv("RAG_MIN_SCORE", "0.3")  # 이 가짜 임베딩 점수(0.707)는 기본 0.85보다 낮다
+def test_similar_posts_come_first_with_scores(tmp_path: Path) -> None:
     app, llm = make(tmp_path)
     a = add_post(app, llm, "임베딩 질문")  # 새 글과 같은 방향: 1.0
     b = add_post(app, llm, "임베딩 MCP")  # 1 / √2 ≈ 0.707
-    add_post(app, llm, "MCP 질문")  # 직교: 0이라 기준선(RAG_MIN_SCORE) 밑이어서 빠진다
+    add_post(app, llm, "MCP 질문")  # 직교: 0이라 기준선(0.3) 밑이어서 빠진다
     with app.app_context():
         db = get_db()
         result = call_tool(
@@ -80,10 +77,7 @@ def test_unrelated_posts_give_empty_list(tmp_path: Path) -> None:
     assert result == {"candidates": [], "likely_duplicate": False}
 
 
-def test_weak_match_is_listed_but_not_marked_duplicate(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setenv("RAG_MIN_SCORE", "0.3")  # 이 가짜 임베딩 점수(0.577)는 기본 0.85보다 낮다
+def test_weak_match_is_listed_but_not_marked_duplicate(tmp_path: Path) -> None:
     app, llm = make(tmp_path)
     a = add_post(app, llm, "임베딩 MCP 댓글")  # 임베딩 한 단어만 겹친다: 1/√3 ≈ 0.577
     with app.app_context():

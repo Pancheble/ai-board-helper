@@ -51,6 +51,7 @@ ollama pull nomic-embed-text       # 임베딩 모델
 export OPENAI_BASE_URL=http://localhost:11434/v1
 export OPENAI_CHAT_MODEL=qwen2.5:7b
 export OPENAI_EMBEDDING_MODEL=nomic-embed-text
+export RAG_MIN_SCORE=0.85             # nomic-embed-text 점수 기준(기본 0.3은 OpenAI 임베딩 기준)
 flask --app app seed
 flask --app app run
 ```
@@ -78,7 +79,7 @@ pytest
 | `OPENAI_CHAT_MODEL` | `gpt-4o-mini` | 답변과 Agent 판단에 쓰는 채팅 모델 |
 | `OPENAI_EMBEDDING_MODEL` | `text-embedding-3-small` | 글 청크와 질문을 벡터로 바꾸는 임베딩 모델. 바꾸면 `seed`를 다시 돌려 임베딩을 새로 만들어야 해요 |
 | `RAG_TOP_K` | `5` | 검색해서 LLM에 넘길 글의 개수 |
-| `RAG_MIN_SCORE` | `0.85` | 이 점수(코사인 유사도, 0~1)보다 낮은 글은 근거로 쓰지 않아요. `nomic-embed-text` 실측으로 맞춘 값이에요(아래 "테스트 질문과 결과"의 기준값 절) |
+| `RAG_MIN_SCORE` | `0.3` | 이 점수(코사인 유사도, 0~1)보다 낮은 글은 근거로 쓰지 않아요. nomic-embed-text(Ollama)는 `0.85` 권장이고, 근거는 아래 "테스트 질문과 결과"의 기준값 절이에요 |
 | `AGENT_MAX_STEPS` | `5` | Agent가 LLM을 부르고 tool을 쓰는 최대 반복 횟수. 넘으면 지금까지 결과로 답해요 |
 
 `RAG_MIN_SCORE`는 detect_duplicate의 후보 기준으로도 쓰여요. `likely_duplicate` 판단 기준(0.8)은 코드 상수(`DUPLICATE_MIN_SCORE`)라서 환경 변수가 아니에요.
@@ -192,7 +193,7 @@ SQLite 테이블이에요. ID는 테이블마다 따로 세는 정수예요.
 
 ## 테스트 질문과 결과
 
-실행 환경: macOS, Ollama 0.33.2, 채팅 모델 `qwen2.5:7b`, 임베딩 모델 `nomic-embed-text`, Python 3.12, `OPENAI_API_KEY` 없음. 새 DB에 `seed`를 돌려 글 30개와 청크 30개를 넣은 뒤, 아래 질문 다섯 개를 한 번씩 보냈어요. `RAG_MIN_SCORE`는 기본값 `0.85`예요. 답변은 앱이 낸 그대로 적었어요(고치지 않았어요). 같은 질문이라도 실행마다 답이 달라질 수 있어요.
+실행 환경: macOS, Ollama 0.33.2, 채팅 모델 `qwen2.5:7b`, 임베딩 모델 `nomic-embed-text`, Python 3.12, `OPENAI_API_KEY` 없음. 새 DB에 `seed`를 돌려 글 30개와 청크 30개를 넣은 뒤, 아래 질문 다섯 개를 한 번씩 보냈어요. `RAG_MIN_SCORE=0.85`로 설정했어요. 답변은 앱이 낸 그대로 적었어요(고치지 않았어요). 같은 질문이라도 실행마다 답이 달라질 수 있어요.
 
 | # | 종류 | 보낸 곳 | 요청 유형 | 참고 글 | 사용한 tool | 결과 |
 |---|---|---|---|---|---|---|
