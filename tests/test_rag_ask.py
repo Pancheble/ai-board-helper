@@ -71,6 +71,7 @@ def test_top_k_comes_from_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -
     for i in range(3):
         post(client, f"글 {i}")
     monkeypatch.setenv("RAG_TOP_K", "1")
+    monkeypatch.setenv("RAG_MIN_SCORE", "0.3")  # 가짜 임베딩 점수(0.79쯤)가 기본 0.85보다 낮다
 
     data = client.post("/api/rag/ask", json={"question": "글"}).get_json()
 
