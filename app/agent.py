@@ -161,6 +161,9 @@ def run_agent(
     ]
     tools = tool_schemas()
     used: list[str] = []
+    results: dict[
+        str, Any
+    ] = {}  # 성공한 tool 결과(같은 이름은 마지막 것). 화면이 제안을 그릴 때 쓴다.
     failures: list[tuple[str, str]] = []
     seen: set[tuple[str, str]] = set()
 
@@ -189,6 +192,7 @@ def run_agent(
             summary = f"실패: {error['code']}"
         else:
             sources.extend(tool_sources(db, call.name, args, result))
+            results[call.name] = result
             summary = json.dumps(result, ensure_ascii=False)[:200]
         log_step("tool", call.name, call.arguments, summary)
         return json.dumps(result, ensure_ascii=False)
@@ -238,5 +242,6 @@ def run_agent(
         "request_type": request_type,
         "answer": answer,
         "tools_used": list(dict.fromkeys(used)),
+        "tool_results": results,
         "sources": unique_sources,
     }

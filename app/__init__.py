@@ -90,6 +90,15 @@ COMMENT_MESSAGES = {
     "body": "댓글 내용을 입력해 주세요",
 }
 
+CHECK_REQUEST = (
+    "새 글을 점검해 주세요. 네 가지를 답해 주세요. "
+    "1) 비슷한 글 확인: detect_duplicate로 비슷한 기존 글을 찾기. "
+    "2) 태그 추천: suggest_tags로 태그 후보 고르기. "
+    "3) 더 나은 제목 한 줄을 '추천 제목: ...' 형식으로 제안하기. "
+    "4) 참고할 게시글: 관련 글을 search_posts나 detect_duplicate 결과에서 알려 주기."
+)
+SUMMARY_REQUEST = "summarize_thread로 이 게시글의 댓글 흐름을 요약해 주세요."
+
 LIST_SQL = "SELECT * FROM posts ORDER BY created_at DESC, id DESC"
 
 
@@ -115,13 +124,16 @@ def read_comment(data: Mapping[str, Any]) -> dict[str, str]:
 
 def read_post(data: Mapping[str, Any]) -> dict[str, Any]:
     fields: dict[str, Any] = required_text(data, FIELD_MESSAGES)
-    raw_tags = data.get("tags", [])
+    fields["tags"] = read_tags(data.get("tags", []))
+    return fields
+
+
+def read_tags(raw_tags: Any) -> list[str]:
     if isinstance(raw_tags, str):
         raw_tags = raw_tags.split(",")
     if not isinstance(raw_tags, list):
         raise ValidationError("태그는 목록이나 쉼표로 구분한 글자여야 해요")
-    fields["tags"] = [str(t).strip() for t in raw_tags if str(t).strip()]
-    return fields
+    return [str(t).strip() for t in raw_tags if str(t).strip()]
 
 
 def get_db() -> sqlite3.Connection:
@@ -198,9 +210,14 @@ def save_comment(post_id: int, fields: dict[str, str]) -> sqlite3.Row:
 
 
 def render_detail(
-    row: sqlite3.Row, error: str | None = None, form: Mapping[str, str] | None = None
+    row: sqlite3.Row,
+    error: str | None = None,
+    form: Mapping[str, str] | None = None,
+    summary: dict[str, Any] | None = None,
 ) -> str:
-    return render_template("detail.html", post=post_detail(row), error=error, form=form or {})
+    return render_template(
+        "detail.html", post=post_detail(row), error=error, form=form or {}, summary=summary
+    )
 
 
 def save_post(fields: dict[str, Any]) -> int:
@@ -311,6 +328,27 @@ def create_app(db_path: str | None = None, llm: LLMClient | None = None) -> Flas
             return render_detail(row, error=str(e), form=request.form), 400
         save_comment(post_id, fields)
         return redirect(url_for("post_page", post_id=post_id))
+
+    @app.post("/posts/new/check")
+    def check_post_page() -> ResponseReturnValue:
+        # AI는 제안만 한다. 여기서는 글을 저장하지 않는다.
+        try:
+            fields = required_text(
+                request.form, {"title": FIELD_MESSAGES["title"], "body": FIELD_MESSAGES["body"]}
+            )
+        except ValidationError as e:
+            return render_template("new.html", error=str(e), form=request.form), 400
+        draft = {**fields, "tags": read_tags(request.form.get("tags", ""))}
+        result = run_agent(get_db(), llm_client(), CHECK_REQUEST, draft=draft)
+        return render_template("new.html", error=None, form=request.form, check=result)
+
+    @app.post("/posts/<int:post_id>/summary")
+    def summary_page(post_id: int) -> ResponseReturnValue:
+        row = fetch_post(post_id)
+        if row is None:
+            abort(404)
+        result = run_agent(get_db(), llm_client(), SUMMARY_REQUEST, post_id=post_id)
+        return render_detail(row, summary=result)
 
     @app.get("/api/posts")
     def api_list() -> ResponseReturnValue:
