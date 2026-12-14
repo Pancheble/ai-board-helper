@@ -95,7 +95,7 @@ def test_invalid_input_is_rejected_without_running(
 ) -> None:
     calls: list[dict[str, Any]] = []
 
-    def spy(db: Any, args: dict[str, Any]) -> dict[str, Any]:
+    def spy(db: Any, args: dict[str, Any], llm: Any) -> dict[str, Any]:
         calls.append(args)
         return {}
 
@@ -124,7 +124,7 @@ def test_invalid_input_is_rejected_without_running(
 def test_run_failure_has_the_same_error_shape(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    def broken(db: Any, args: dict[str, Any]) -> dict[str, Any]:
+    def broken(db: Any, args: dict[str, Any], llm: Any) -> dict[str, Any]:
         raise RuntimeError("DB 경로가 여기 보이면 안 돼요")
 
     monkeypatch.setitem(TOOLS, "broken", Tool("broken", "테스트용", {}, broken))
@@ -155,4 +155,4 @@ def test_register_rejects_duplicate_names() -> None:
     from app.tools import register
 
     with pytest.raises(ValueError):
-        register(Tool("get_post", "중복", {}, lambda db, args: {}))
+        register(Tool("get_post", "중복", {}, lambda db, args, llm: {}))
