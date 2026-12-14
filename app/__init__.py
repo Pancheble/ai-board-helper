@@ -204,6 +204,38 @@ def api_error(code: str, message: str, status: int) -> ResponseReturnValue:
     return jsonify({"error": {"code": code, "message": message}}), status
 
 
+def answer_question(text: str) -> dict[str, Any]:
+    """질문에 게시글 근거로 답한다. API와 AI 도우미 화면이 같이 쓴다."""
+    db = get_db()
+    llm = llm_client()
+    min_score = rag_min_score()
+    hits = [h for h in search(db, llm, text, rag_top_k()) if h.score >= min_score]
+    if not hits:
+        # 근거가 약하면 LLM을 부르지 않는다.
+        return {
+            "answer": "근거가 부족해서 답할 수 없어요. 게시판에 관련 글이 없어요.",
+            "evidence_found": False,
+            "sources": [],
+        }
+    sources = []
+    context = []
+    for h in hits:
+        row = fetch_post(h.post_id)
+        assert row is not None
+        sources.append({"post_id": h.post_id, "title": row["title"]})
+        context.append(f"[게시글 {h.post_id}] {row['title']}\n{h.text}")
+    reply = llm.chat(
+        [
+            {
+                "role": "system",
+                "content": "게시판 글 내용만 근거로 질문에 답해. 내용에 없으면 모른다고 해.",
+            },
+            {"role": "user", "content": "\n\n".join(context) + f"\n\n질문: {text}"},
+        ]
+    )
+    return {"answer": reply.content or "", "evidence_found": True, "sources": sources}
+
+
 def create_app(db_path: str | None = None, llm: LLMClient | None = None) -> Flask:
     app = Flask(__name__)
     app.config["DATABASE"] = db_path or "board.db"
@@ -297,36 +329,18 @@ def create_app(db_path: str | None = None, llm: LLMClient | None = None) -> Flas
         text = question.strip() if isinstance(question, str) else ""
         if not text:
             return api_error("VALIDATION_ERROR", "질문을 입력해 주세요", 400)
-        db = get_db()
-        llm = llm_client()
-        min_score = rag_min_score()
-        hits = [h for h in search(db, llm, text, rag_top_k()) if h.score >= min_score]
-        if not hits:
-            # 근거가 약하면 LLM을 부르지 않는다.
-            return jsonify(
-                {
-                    "answer": "근거가 부족해서 답할 수 없어요. 게시판에 관련 글이 없어요.",
-                    "evidence_found": False,
-                    "sources": [],
-                }
-            )
-        sources = []
-        context = []
-        for h in hits:
-            row = fetch_post(h.post_id)
-            assert row is not None
-            sources.append({"post_id": h.post_id, "title": row["title"]})
-            context.append(f"[게시글 {h.post_id}] {row['title']}\n{h.text}")
-        reply = llm.chat(
-            [
-                {
-                    "role": "system",
-                    "content": "게시판 글 내용만 근거로 질문에 답해. 내용에 없으면 모른다고 해.",
-                },
-                {"role": "user", "content": "\n\n".join(context) + f"\n\n질문: {text}"},
-            ]
-        )
-        return jsonify({"answer": reply.content or "", "evidence_found": True, "sources": sources})
+        return jsonify(answer_question(text))
+
+    @app.route("/ask", methods=["GET", "POST"])
+    def ask_page() -> ResponseReturnValue:
+        if request.method == "GET":
+            return render_template("ask.html", question="", result=None, error=None)
+        question = request.form.get("question", "").strip()
+        if not question:
+            error = "질문을 입력해 주세요"
+            return render_template("ask.html", question="", result=None, error=error), 400
+        result = answer_question(question)
+        return render_template("ask.html", question=question, result=result, error=None)
 
     @app.cli.command("seed")
     def seed_command() -> None:
