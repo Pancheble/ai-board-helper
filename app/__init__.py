@@ -5,6 +5,7 @@ from contextlib import closing
 from datetime import datetime
 from typing import Any
 
+import click
 from flask import (
     Flask,
     abort,
@@ -18,6 +19,7 @@ from flask import (
 )
 from flask.typing import ResponseReturnValue
 
+from app.llm import LLMError, load_llm
 from app.seed import seed_board
 
 SCHEMA = """
@@ -260,5 +262,15 @@ def create_app(db_path: str | None = None) -> Flask:
     def seed_command() -> None:
         """게시글 seed 30개를 넣는다. 같은 제목은 넘어간다."""
         print(f"게시글 {seed_board(get_db())}개를 넣었어요")
+
+    @app.cli.command("ask")
+    @click.argument("question")
+    def ask_command(question: str) -> None:
+        """질문 하나를 LLM에 보내고 답을 출력한다(LLM 연결 확인용)."""
+        try:
+            reply = load_llm().chat([{"role": "user", "content": question}])
+        except LLMError as e:
+            raise click.ClickException(str(e)) from e
+        click.echo(reply.content or "")
 
     return app
