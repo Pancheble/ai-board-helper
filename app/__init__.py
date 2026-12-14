@@ -27,12 +27,24 @@ CREATE TABLE IF NOT EXISTS posts (
     tags TEXT NOT NULL,
     created_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS comments (
+    id INTEGER PRIMARY KEY,
+    post_id INTEGER NOT NULL REFERENCES posts(id),
+    author TEXT NOT NULL,
+    body TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
 """
 
 FIELD_MESSAGES = {
     "title": "제목을 입력해 주세요",
     "body": "본문을 입력해 주세요",
     "author": "작성자를 입력해 주세요",
+}
+
+COMMENT_MESSAGES = {
+    "author": "작성자를 입력해 주세요",
+    "body": "댓글 내용을 입력해 주세요",
 }
 
 LIST_SQL = "SELECT * FROM posts ORDER BY created_at DESC, id DESC"
@@ -42,15 +54,24 @@ class ValidationError(Exception):
     """입력 검사에 떨어졌다. str(e)가 사용자에게 보일 말이다."""
 
 
-def read_post(data: Mapping[str, Any]) -> dict[str, Any]:
+def required_text(data: Mapping[str, Any], messages: Mapping[str, str]) -> dict[str, str]:
     # API JSON과 작성 폼이 같이 쓴다. 앞뒤 공백은 잘라서 본다.
-    fields: dict[str, Any] = {}
-    for name, message in FIELD_MESSAGES.items():
+    fields: dict[str, str] = {}
+    for name, message in messages.items():
         value = data.get(name)
         text = value.strip() if isinstance(value, str) else ""
         if not text:
             raise ValidationError(message)
         fields[name] = text
+    return fields
+
+
+def read_comment(data: Mapping[str, Any]) -> dict[str, str]:
+    return required_text(data, COMMENT_MESSAGES)
+
+
+def read_post(data: Mapping[str, Any]) -> dict[str, Any]:
+    fields: dict[str, Any] = required_text(data, FIELD_MESSAGES)
     raw_tags = data.get("tags", [])
     if isinstance(raw_tags, str):
         raw_tags = raw_tags.split(",")
@@ -83,13 +104,53 @@ def post_summary(row: sqlite3.Row) -> dict[str, Any]:
     }
 
 
+def comment_json(row: sqlite3.Row) -> dict[str, Any]:
+    return {
+        "id": row["id"],
+        "author": row["author"],
+        "body": row["body"],
+        "created_at": row["created_at"],
+    }
+
+
 def post_detail(row: sqlite3.Row) -> dict[str, Any]:
-    # ponytail: 댓글 테이블은 댓글 이슈에서 붙인다. 지금은 항상 빈 목록.
-    return {**post_summary(row), "body": row["body"], "comments": []}
+    comments = (
+        get_db()
+        .execute("SELECT * FROM comments WHERE post_id = ? ORDER BY id", (row["id"],))
+        .fetchall()
+    )
+    return {
+        **post_summary(row),
+        "body": row["body"],
+        "comments": [comment_json(c) for c in comments],
+    }
 
 
 def fetch_post(post_id: int) -> sqlite3.Row | None:
     return get_db().execute("SELECT * FROM posts WHERE id = ?", (post_id,)).fetchone()
+
+
+def save_comment(post_id: int, fields: dict[str, str]) -> sqlite3.Row:
+    db = get_db()
+    cur = db.execute(
+        "INSERT INTO comments (post_id, author, body, created_at) VALUES (?, ?, ?, ?)",
+        (
+            post_id,
+            fields["author"],
+            fields["body"],
+            datetime.now().isoformat(timespec="seconds"),
+        ),
+    )
+    db.commit()
+    row = db.execute("SELECT * FROM comments WHERE id = ?", (cur.lastrowid,)).fetchone()
+    assert row is not None
+    return row
+
+
+def render_detail(
+    row: sqlite3.Row, error: str | None = None, form: Mapping[str, str] | None = None
+) -> str:
+    return render_template("detail.html", post=post_detail(row), error=error, form=form or {})
 
 
 def save_post(fields: dict[str, Any]) -> int:
@@ -140,7 +201,19 @@ def create_app(db_path: str | None = None) -> Flask:
         row = fetch_post(post_id)
         if row is None:
             abort(404)
-        return render_template("detail.html", post=post_detail(row))
+        return render_detail(row)
+
+    @app.post("/posts/<int:post_id>/comments")
+    def new_comment(post_id: int) -> ResponseReturnValue:
+        row = fetch_post(post_id)
+        if row is None:
+            abort(404)
+        try:
+            fields = read_comment(request.form)
+        except ValidationError as e:
+            return render_detail(row, error=str(e), form=request.form), 400
+        save_comment(post_id, fields)
+        return redirect(url_for("post_page", post_id=post_id))
 
     @app.get("/api/posts")
     def api_list() -> ResponseReturnValue:
@@ -166,5 +239,19 @@ def create_app(db_path: str | None = None) -> Flask:
         row = fetch_post(save_post(fields))
         assert row is not None
         return jsonify(post_detail(row)), 201
+
+    @app.post("/api/posts/<int:post_id>/comments")
+    def api_comment(post_id: int) -> ResponseReturnValue:
+        if fetch_post(post_id) is None:
+            return api_error("NOT_FOUND", "게시글을 찾을 수 없어요", 404)
+        data = request.get_json(silent=True)
+        try:
+            if not isinstance(data, dict):
+                raise ValidationError("요청 본문은 JSON 객체여야 해요")
+            fields = read_comment(data)
+        except ValidationError as e:
+            return api_error("VALIDATION_ERROR", str(e), 400)
+        row = save_comment(post_id, fields)
+        return jsonify({**comment_json(row), "post_id": post_id}), 201
 
     return app

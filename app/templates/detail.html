@@ -8,4 +8,27 @@
 </div>
 <div class="body">{{ post.body }}</div>
 <p><a href="{{ url_for('index') }}">← 목록</a></p>
+
+<h2>댓글 {{ post.comments|length }}개</h2>
+{% if post.comments %}
+<ul class="comments">
+  {% for comment in post.comments %}
+  <li>
+    <div class="meta">{{ comment.author }} · {{ comment.created_at|replace("T", " ") }}</div>
+    <div class="body">{{ comment.body }}</div>
+  </li>
+  {% endfor %}
+</ul>
+{% else %}
+<p class="meta">아직 댓글이 없어요.</p>
+{% endif %}
+
+<form method="post" action="{{ url_for('new_comment', post_id=post.id) }}">
+  {% if error %}<p class="error">{{ error }}</p>{% endif %}
+  <label for="comment-author">작성자</label>
+  <input id="comment-author" name="author" value="{{ form.get('author', '') }}" required>
+  <label for="comment-body">댓글</label>
+  <textarea id="comment-body" name="body" required>{{ form.get('body', '') }}</textarea>
+  <button type="submit">댓글 달기</button>
+</form>
 {% endblock %}
