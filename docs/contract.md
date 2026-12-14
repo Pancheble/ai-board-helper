@@ -97,8 +97,11 @@
 
 ```json
 {"run_id": 7, "request_type": "board_qa", "answer": "...", "tools_used": ["search_posts", "get_post"],
+ "tool_results": {"get_post": {"id": 3, "title": "..."}},
  "sources": [{"post_id": 3, "title": "..."}]}
 ```
+
+`tool_results`는 성공한 tool의 결과를 이름별로 담는다(같은 이름이 여럿이면 마지막 것). 작성 화면 "AI로 점검"의 중복 가능성(`detect_duplicate`)과 추천 태그(`suggest_tags`)는 여기서 꺼낸다.
 
 tool이 실패해도 200이다. 실패 이유는 `answer`에 들어간다. 요청 자체가 틀리면 400.
 

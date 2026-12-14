@@ -13,5 +13,41 @@
   <label for="author">작성자</label>
   <input id="author" name="author" value="{{ form.get('author', '') }}" required>
   <button type="submit">저장</button>
+  <button type="submit" formaction="{{ url_for('check_post_page') }}">AI로 점검</button>
 </form>
+{% if check %}
+<h2>AI 점검 결과</h2>
+<h3>중복 가능성</h3>
+{% set dup = check.tool_results.get('detect_duplicate') %}
+{% if dup and dup.candidates %}
+<p class="meta">{{ '가능성 높음' if dup.likely_duplicate else '비슷한 글이 있어요' }}</p>
+<ul class="posts">
+  {% for c in dup.candidates %}
+  <li><a href="{{ url_for('post_page', post_id=c.post_id) }}">{{ c.title }}</a> <span class="meta">점수 {{ '%.2f'|format(c.score) }}</span></li>
+  {% endfor %}
+</ul>
+{% else %}
+<p class="meta">비슷한 글이 없어요.</p>
+{% endif %}
+<h3>추천 태그</h3>
+{% set tag_result = check.tool_results.get('suggest_tags') %}
+{% if tag_result and tag_result.tags %}
+<p>{% for t in tag_result.tags %}<span class="tag">{{ t }}</span>{% endfor %}</p>
+{% else %}
+<p class="meta">추천 태그가 없어요.</p>
+{% endif %}
+<h3>추천 제목 · AI 답변</h3>
+<div class="body">{{ check.answer }}</div>
+<h3>참고 게시글</h3>
+{% if check.sources %}
+<ul class="posts">
+  {% for s in check.sources %}
+  <li><a href="{{ url_for('post_page', post_id=s.post_id) }}">{{ s.title }}</a></li>
+  {% endfor %}
+</ul>
+{% else %}
+<p class="meta">참고한 게시글이 없어요.</p>
+{% endif %}
+{% with result = check %}{% include "_agent_tools.html" %}{% endwith %}
+{% endif %}
 {% endblock %}
