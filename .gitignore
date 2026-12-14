@@ -5,3 +5,9 @@ node_modules
 .DS_Store
 .claude/settings.local.json
 .claude/worktrees/
+
+.venv/
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+*.db
