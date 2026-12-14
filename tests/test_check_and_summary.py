@@ -135,3 +135,29 @@ def test_summary_of_missing_post_is_404(tmp_path: Path) -> None:
     client = make(tmp_path, [])
 
     assert client.post("/posts/999/summary").status_code == 404
+
+
+def test_requests_name_the_four_checks_and_the_summary_tool(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import app as app_module
+
+    sent: list[str] = []
+    original = app_module.run_agent
+
+    def spy(db: Any, llm: Any, request: str, **kwargs: Any) -> dict[str, Any]:
+        sent.append(request)
+        return original(db, llm, request, **kwargs)
+
+    monkeypatch.setattr(app_module, "run_agent", spy)
+    client = make(
+        tmp_path, [text("writing_help"), text("좋아요"), text("thread_summary"), text("요약")]
+    )
+    post_id = post(client, "임베딩 질문")
+
+    client.post("/posts/new/check", data=CHECK_FORM)
+    client.post(f"/posts/{post_id}/summary")
+
+    assert "detect_duplicate" in sent[0] and "suggest_tags" in sent[0]
+    assert "추천 제목: " in sent[0] and "참고" in sent[0]
+    assert "summarize_thread" in sent[1]

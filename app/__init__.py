@@ -90,6 +90,15 @@ COMMENT_MESSAGES = {
     "body": "댓글 내용을 입력해 주세요",
 }
 
+CHECK_REQUEST = (
+    "새 글을 점검해 주세요. 네 가지를 답해 주세요. "
+    "1) 비슷한 글 확인: detect_duplicate로 비슷한 기존 글을 찾기. "
+    "2) 태그 추천: suggest_tags로 태그 후보 고르기. "
+    "3) 더 나은 제목 한 줄을 '추천 제목: ...' 형식으로 제안하기. "
+    "4) 참고할 게시글: 관련 글을 search_posts나 detect_duplicate 결과에서 알려 주기."
+)
+SUMMARY_REQUEST = "summarize_thread로 이 게시글의 댓글 흐름을 요약해 주세요."
+
 LIST_SQL = "SELECT * FROM posts ORDER BY created_at DESC, id DESC"
 
 
@@ -330,7 +339,7 @@ def create_app(db_path: str | None = None, llm: LLMClient | None = None) -> Flas
         except ValidationError as e:
             return render_template("new.html", error=str(e), form=request.form), 400
         draft = {**fields, "tags": read_tags(request.form.get("tags", ""))}
-        result = run_agent(get_db(), llm_client(), "새 글을 점검해 주세요", draft=draft)
+        result = run_agent(get_db(), llm_client(), CHECK_REQUEST, draft=draft)
         return render_template("new.html", error=None, form=request.form, check=result)
 
     @app.post("/posts/<int:post_id>/summary")
@@ -338,7 +347,7 @@ def create_app(db_path: str | None = None, llm: LLMClient | None = None) -> Flas
         row = fetch_post(post_id)
         if row is None:
             abort(404)
-        result = run_agent(get_db(), llm_client(), "댓글 흐름을 요약해 주세요", post_id=post_id)
+        result = run_agent(get_db(), llm_client(), SUMMARY_REQUEST, post_id=post_id)
         return render_detail(row, summary=result)
 
     @app.get("/api/posts")
