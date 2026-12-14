@@ -111,7 +111,7 @@ tool이 실패해도 200이다. 실패 이유는 `answer`에 들어간다. 요�
 | `search_posts` | `{"query": str?, "tags": [str]?, "date_from": "YYYY-MM-DD"?, "date_to": "YYYY-MM-DD"?}` (하나 이상 필요) | `{"posts": [{"id", "title", "tags", "created_at"}]}` |
 | `get_post` | `{"post_id": int}` | API 2번 상세 응답과 같은 모양 |
 | `suggest_tags` | `{"title": str, "body": str}` | `{"tags": [str]}` (최대 5개, 기존 태그 우선) |
-| `detect_duplicate` | `{"title": str, "body": str, "limit": int?}` (`limit` 기본 3) | `{"candidates": [{"post_id", "title", "score": float}]}` (`score`는 0~1, 높을수록 비슷함) |
+| `detect_duplicate` | `{"title": str, "body": str, "limit": int?}` (`limit` 기본 3) | `{"candidates": [{"post_id", "title", "score": float}], "likely_duplicate": bool}` (`score`는 0~1, 높을수록 비슷함. `RAG_MIN_SCORE`(기본 0.3)보다 낮은 글은 빼서, 비슷한 글이 없으면 빈 목록이다. `likely_duplicate`는 1위 점수가 기준선 이상인지) |
 | `summarize_thread` | `{"post_id": int}` | `{"summary": str}` |
 
 tool 오류는 계약의 오류 응답 모양을 그대로 쓴다: `{"error": {"code", "message"}}`.

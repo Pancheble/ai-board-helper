@@ -5,6 +5,7 @@ tool을 부르면 입력을 먼저 검사하고, 검사에 떨어지면 실행�
 """
 
 import json
+import os
 import re
 import sqlite3
 from collections.abc import Callable
@@ -13,11 +14,15 @@ from datetime import datetime
 from typing import Any
 
 from app.llm import LLMClient
+from app.rag import DEFAULT_MIN_SCORE, search
 
 # llm은 LLM을 쓰는 tool만 본다. 호출하는 쪽(Agent 등)이 call_tool에 넘긴다. 없으면 None.
 Runner = Callable[[sqlite3.Connection, dict[str, Any], LLMClient | None], dict[str, Any]]
 DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
 SUGGEST_TAGS_LIMIT = 5  # 태그 후보 개수 상한(계약: 최대 5개)
+DUPLICATE_LIMIT = 3  # 기본 후보 개수(계약)
+# ponytail: 임시 기준선. 실제 글로 몇 번 돌려 보고 맞춘다.
+DUPLICATE_MIN_SCORE = 0.8
 
 
 class ToolError(Exception):
@@ -252,6 +257,41 @@ def suggest_tags(
     return {"tags": (old + new)[:SUGGEST_TAGS_LIMIT]}
 
 
+def detect_duplicate(
+    db: sqlite3.Connection, args: dict[str, Any], llm: LLMClient | None
+) -> dict[str, Any]:
+    if llm is None:
+        raise ToolError("INTERNAL_ERROR", "LLM이 연결되지 않았어요")
+    # 새 글을 한 덩어리로 보고, 기존 청크와 비교한다(글마다 제일 가까운 청크 점수). 점수는 0~1로 자른다.
+    hits = search(db, llm, f"{args['title']}\n{args['body']}", args.get("limit", DUPLICATE_LIMIT))
+    # 질문 답변과 같은 기준(RAG_MIN_SCORE)보다 낮은 글은 비슷한 글이 아니니 뺀다.
+    min_score = float(os.environ.get("RAG_MIN_SCORE", DEFAULT_MIN_SCORE))
+    candidates = []
+    for hit in hits:
+        if hit.score < min_score:
+            continue
+        row = db.execute("SELECT title FROM posts WHERE id = ?", (hit.post_id,)).fetchone()
+        candidates.append(
+            {"post_id": hit.post_id, "title": row["title"], "score": max(0.0, hit.score)}
+        )
+    return {
+        "candidates": candidates,
+        "likely_duplicate": bool(candidates) and candidates[0]["score"] >= DUPLICATE_MIN_SCORE,
+    }
+
+
+register(
+    Tool(
+        name="detect_duplicate",
+        description="새 글과 비슷한 기존 게시글을 점수 높은 순으로 준다. 기준선을 넘었는지도 준다.",
+        params={
+            "title": Param("str", required=True),
+            "body": Param("str", required=True),
+            "limit": Param("int", minimum=1),
+        },
+        run=detect_duplicate,
+    )
+)
 register(
     Tool(
         name="get_post",
