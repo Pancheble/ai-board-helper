@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% block title %}AI 도우미{% endblock %}
+{% block content %}
+<h1>AI 도우미</h1>
+<form method="post" action="{{ url_for('ask_page') }}">
+  {% if error %}<p class="error">{{ error }}</p>{% endif %}
+  <label for="question">질문</label>
+  <textarea id="question" name="question" style="min-height: 6rem" required>{{ question }}</textarea>
+  <button type="submit">물어보기</button>
+</form>
+{% if result %}
+<h2>답변</h2>
+<div class="body" id="answer">{{ result.answer }}</div>
+<h2>참고 게시글</h2>
+{% if result.sources %}
+<ul class="posts">
+  {% for source in result.sources %}
+  <li><a href="{{ url_for('post_page', post_id=source.post_id) }}">{{ source.title }}</a></li>
+  {% endfor %}
+</ul>
+{% else %}
+<p class="meta">참고한 게시글이 없어요.</p>
+{% endif %}
+{% endif %}
+{% endblock %}

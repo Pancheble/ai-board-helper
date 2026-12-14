@@ -23,7 +23,7 @@
 <body>
   <nav>
     <a href="{{ url_for('index') }}"><strong>AI 게시판 도우미</strong></a>
-    <a href="{{ url_for('new_post') }}">글쓰기</a>
+    <span><a href="{{ url_for('ask_page') }}">AI 도우미</a> <a href="{{ url_for('new_post') }}">글쓰기</a></span>
   </nav>
   {% block content %}{% endblock %}
 </body>
