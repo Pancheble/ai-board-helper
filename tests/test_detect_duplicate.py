@@ -39,7 +39,7 @@ def test_similar_posts_come_first_with_scores(tmp_path: Path) -> None:
     app, llm = make(tmp_path)
     a = add_post(app, llm, "임베딩 질문")  # 새 글과 같은 방향: 1.0
     b = add_post(app, llm, "임베딩 MCP")  # 1 / √2 ≈ 0.707
-    c = add_post(app, llm, "MCP 질문")  # 직교: 0
+    add_post(app, llm, "MCP 질문")  # 직교: 0이라 기준선(0.3) 밑이어서 빠진다
     with app.app_context():
         db = get_db()
         result = call_tool(
@@ -48,11 +48,10 @@ def test_similar_posts_come_first_with_scores(tmp_path: Path) -> None:
         rows = db.execute("SELECT tool_name, status FROM tool_calls").fetchall()
 
     cands = result["candidates"]
-    assert [c_["post_id"] for c_ in cands] == [a, b, c]
+    assert [c_["post_id"] for c_ in cands] == [a, b]
     assert cands[0]["title"] == "임베딩 질문"
     assert cands[0]["score"] == pytest.approx(1.0)
     assert cands[1]["score"] == pytest.approx(0.7071, abs=1e-4)
-    assert cands[2]["score"] == pytest.approx(0.0)
     assert result["likely_duplicate"] is True
     assert [tuple(r) for r in rows] == [("detect_duplicate", "success")]
 
@@ -67,14 +66,28 @@ def test_no_posts_gives_empty_list(tmp_path: Path) -> None:
     assert result == {"candidates": [], "likely_duplicate": False}
 
 
-def test_weak_match_is_not_marked_duplicate(tmp_path: Path) -> None:
+def test_unrelated_posts_give_empty_list(tmp_path: Path) -> None:
     app, llm = make(tmp_path)
-    add_post(app, llm, "임베딩 질문")
+    add_post(app, llm, "MCP 질문")  # 새 글과 겹치는 단어가 없다: 점수 0
     with app.app_context():
-        result = call_tool(get_db(), "detect_duplicate", {"title": "댓글", "body": "본문"}, llm=llm)
+        result = call_tool(
+            get_db(), "detect_duplicate", {"title": "임베딩 질문", "body": "본문"}, llm=llm
+        )
 
+    assert result == {"candidates": [], "likely_duplicate": False}
+
+
+def test_weak_match_is_listed_but_not_marked_duplicate(tmp_path: Path) -> None:
+    app, llm = make(tmp_path)
+    a = add_post(app, llm, "임베딩 MCP 댓글")  # 임베딩 한 단어만 겹친다: 1/√3 ≈ 0.577
+    with app.app_context():
+        result = call_tool(
+            get_db(), "detect_duplicate", {"title": "임베딩 질문", "body": "본문"}, llm=llm
+        )
+
+    assert [c_["post_id"] for c_ in result["candidates"]] == [a]
+    assert result["candidates"][0]["score"] == pytest.approx(0.5774, abs=1e-4)
     assert result["likely_duplicate"] is False
-    assert result["candidates"][0]["score"] == pytest.approx(0.0)
 
 
 def test_limit_caps_candidates(tmp_path: Path) -> None:
