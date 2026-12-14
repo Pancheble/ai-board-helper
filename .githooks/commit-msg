@@ -1,0 +1,33 @@
+#!/bin/sh
+# 커밋 제목 검사: 접두사(범위)!: 요약
+# AGENTS.md의 Git 규칙에서 만들었다. 규칙을 바꾸면 이 파일과 .github/workflows/pr-title.yml도 같이 바꾼다.
+
+subject=$(sed -n '1p' "$1")
+
+case "$subject" in
+  "Merge "*|"Revert "*|"fixup! "*|"squash! "*) exit 0 ;;
+esac
+
+fail() {
+  echo "커밋 제목이 규칙에 맞지 않아요: $1" >&2
+  echo "  제목: $subject" >&2
+  echo "  형식: 접두사(범위): 요약   (범위와 !는 선택)" >&2
+  echo "  접두사: feat, fix, docs, refactor, test, chore, ci, perf" >&2
+  echo "  예: feat(rag): 질문에 출처 게시글 표시" >&2
+  exit 1
+}
+
+echo "$subject" | grep -Eq '^(feat|fix|docs|refactor|test|chore|ci|perf)(\([a-z0-9-]+\))?!?: ' \
+  || fail "접두사나 범위 형식이 틀렸어요(범위는 소문자, 숫자, 하이픈만)"
+
+summary=${subject#*: }
+[ -n "$summary" ] || fail "요약이 비어 있어요"
+
+len=$(printf '%s' "$summary" | LC_ALL=en_US.UTF-8 wc -m | tr -d ' ')
+[ "$len" -le 50 ] || fail "요약이 ${len}자예요(50자 안쪽)"
+
+case "$summary" in
+  *.) fail "요약 끝에 마침표를 빼 주세요" ;;
+esac
+
+exit 0
