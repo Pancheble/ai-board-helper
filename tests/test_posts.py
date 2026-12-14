@@ -4,10 +4,11 @@ from pathlib import Path
 from flask.testing import FlaskClient
 
 from app import create_app
+from app.llm import FakeLLMClient
 
 
 def make_client(tmp_path: Path) -> FlaskClient:
-    return create_app(str(tmp_path / "test.db")).test_client()
+    return create_app(str(tmp_path / "test.db"), llm=FakeLLMClient()).test_client()
 
 
 def post_json(client: FlaskClient, **fields: object) -> dict:

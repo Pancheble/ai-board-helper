@@ -19,7 +19,8 @@ from flask import (
 )
 from flask.typing import ResponseReturnValue
 
-from app.llm import LLMError, load_llm
+from app.llm import LLMClient, LLMError, load_llm
+from app.rag import reindex_post
 from app.seed import seed_board
 
 SCHEMA = """
@@ -36,6 +37,14 @@ CREATE TABLE IF NOT EXISTS comments (
     post_id INTEGER NOT NULL REFERENCES posts(id),
     author TEXT NOT NULL,
     body TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS chunks (
+    id INTEGER PRIMARY KEY,
+    post_id INTEGER NOT NULL REFERENCES posts(id),
+    chunk_index INTEGER NOT NULL,
+    text TEXT NOT NULL,
+    embedding BLOB NOT NULL,
     created_at TEXT NOT NULL
 );
 """
@@ -134,6 +143,12 @@ def fetch_post(post_id: int) -> sqlite3.Row | None:
     return get_db().execute("SELECT * FROM posts WHERE id = ?", (post_id,)).fetchone()
 
 
+def llm_client() -> LLMClient:
+    # 테스트는 create_app(llm=...)로 가짜를 넣는다. 없으면 환경 변수의 OpenAI 키를 쓴다.
+    llm = current_app.config["LLM"]
+    return llm if llm is not None else load_llm()
+
+
 def save_comment(post_id: int, fields: dict[str, str]) -> sqlite3.Row:
     db = get_db()
     cur = db.execute(
@@ -145,6 +160,7 @@ def save_comment(post_id: int, fields: dict[str, str]) -> sqlite3.Row:
             datetime.now().isoformat(timespec="seconds"),
         ),
     )
+    reindex_post(db, llm_client(), post_id)
     db.commit()
     row = db.execute("SELECT * FROM comments WHERE id = ?", (cur.lastrowid,)).fetchone()
     assert row is not None
@@ -169,8 +185,9 @@ def save_post(fields: dict[str, Any]) -> int:
             datetime.now().isoformat(timespec="seconds"),
         ),
     )
-    db.commit()
     assert cur.lastrowid is not None
+    reindex_post(db, llm_client(), cur.lastrowid)
+    db.commit()
     return cur.lastrowid
 
 
@@ -178,12 +195,18 @@ def api_error(code: str, message: str, status: int) -> ResponseReturnValue:
     return jsonify({"error": {"code": code, "message": message}}), status
 
 
-def create_app(db_path: str | None = None) -> Flask:
+def create_app(db_path: str | None = None, llm: LLMClient | None = None) -> Flask:
     app = Flask(__name__)
     app.config["DATABASE"] = db_path or "board.db"
+    app.config["LLM"] = llm
     with closing(sqlite3.connect(app.config["DATABASE"])) as conn:
         conn.executescript(SCHEMA)
     app.teardown_appcontext(close_db)
+
+    @app.errorhandler(LLMError)
+    def llm_failed(e: LLMError) -> ResponseReturnValue:
+        # 임베딩이 실패하면 글이나 댓글도 저장하지 않는다(save_* 안에서 커밋 전에 실패한다).
+        return api_error("INTERNAL_ERROR", str(e), 500)
 
     @app.get("/")
     def index() -> str:
@@ -261,7 +284,15 @@ def create_app(db_path: str | None = None) -> Flask:
     @app.cli.command("seed")
     def seed_command() -> None:
         """게시글 seed 30개를 넣는다. 같은 제목은 넘어간다."""
-        print(f"게시글 {seed_board(get_db())}개를 넣었어요")
+        try:
+            llm = llm_client()
+        except LLMError as e:
+            raise click.ClickException(str(e)) from e
+        db = get_db()
+        print(f"게시글 {seed_board(db)}개를 넣었어요")
+        for (post_id,) in db.execute("SELECT id FROM posts").fetchall():
+            reindex_post(db, llm, post_id)
+        db.commit()
 
     @app.cli.command("ask")
     @click.argument("question")
