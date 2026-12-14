@@ -17,7 +17,7 @@
 | 화면 | Jinja 템플릿, HTML(JavaScript 없이 폼 전송, POST 후 서버에서 다시 그림) |
 | DB | SQLite (표준 `sqlite3`) |
 | 벡터 검색 | 청크 임베딩을 SQLite BLOB에 저장하고, 질문과 전부 비교하는 무식한 검색 (ADR-0001) |
-| LLM | OpenAI API (채팅, 임베딩). `app/llm.py`에서 표준 라이브러리 `urllib`으로 불러요 |
+| LLM | OpenAI API (채팅, 임베딩). `app/llm.py`에서 표준 라이브러리 `urllib`으로 불러요. `OPENAI_BASE_URL`로 Ollama 같은 호환 서버도 쓸 수 있어요 |
 | tool | 같은 프로세스 안의 레지스트리 (ADR-0002) |
 | 검사 | ruff(포맷, 린트), pyright, pytest |
 
@@ -35,11 +35,27 @@ flask --app app seed                  # 게시글 30개를 넣고 임베딩을 �
 flask --app app run                   # http://127.0.0.1:5000 에서 열려요
 ```
 
-- `seed`는 OpenAI 임베딩 API를 불러요. 호출은 적지만 키가 필요하고 요금이 나와요.
+- `seed`는 OpenAI 임베딩 API를 불러요. 호출은 적지만 키가 필요하고 요금이 나와요. `OPENAI_BASE_URL`을 바꾸면 그 서버를 불러요(아래 Ollama 절).
 - 같은 `seed`를 여러 번 돌려도 같은 제목의 글은 다시 넣지 않아요. 임베딩은 매번 새로 만들어요.
 - DB 파일은 실행한 폴더의 `board.db`예요. 지우면 처음부터 다시 시작해요.
 - 키가 없으면 `seed`는 게시글도 넣기 전에 "OPENAI_API_KEY 환경 변수가 없어요"라고 멈추고 끝나요. AI 도우미 API(`/api/rag/ask`)와 Agent API(`/api/agent/run`)도 같은 메시지를 500 오류로 돌려줘요. 게시판 목록과 상세, 작성, 댓글은 키 없이도 돼요.
 - 키가 틀리면(예: HTTP 401) `seed`는 게시글 30개는 넣고, 임베딩 단계에서 트레이스백을 내고 멈춰요. 이 상태에서는 청크가 0개라서 AI 도우미가 "근거가 부족하다"고 답해요. 키를 맞게 고쳐서 `seed`를 다시 돌리면 게시글은 건너뛰고 청크만 다시 만들어요.
+
+OpenAI 키 대신 Ollama로 돌릴 수도 있어요. Ollama는 OpenAI와 같은 모양의 `/embeddings`, `/chat/completions`를 줘요.
+
+```bash
+ollama serve                       # 별도 터미널에서 띄워 두세요
+ollama pull qwen2.5:7b             # 채팅 모델(함수 호출 지원)
+ollama pull nomic-embed-text       # 임베딩 모델
+
+export OPENAI_BASE_URL=http://localhost:11434/v1
+export OPENAI_CHAT_MODEL=qwen2.5:7b
+export OPENAI_EMBEDDING_MODEL=nomic-embed-text
+flask --app app seed
+flask --app app run
+```
+
+`OPENAI_BASE_URL`이 기본값(OpenAI)이 아니면 `OPENAI_API_KEY`가 없어도 멈추지 않아요.
 
 테스트와 검사는 이렇게 돌려요.
 
@@ -57,7 +73,8 @@ pytest
 
 | 이름 | 기본값 | 설명 |
 |---|---|---|
-| `OPENAI_API_KEY` | 없음(필수) | OpenAI 키. `seed`, AI 도우미, Agent, AI 요약에 필요해요. 없으면 설명과 함께 멈춰요 |
+| `OPENAI_API_KEY` | 없음(필수) | OpenAI 키. `seed`, AI 도우미, Agent, AI 요약에 필요해요. `OPENAI_BASE_URL`을 기본값이 아닌 곳으로 바꾸면 없어도 돼요. 없고 기본 주소면 설명과 함께 멈춰요 |
+| `OPENAI_BASE_URL` | `https://api.openai.com/v1` | API 주소. Ollama는 `http://localhost:11434/v1`. 기본값이 아니면 키 없이 쓰고, 키를 보내지 않아요 |
 | `OPENAI_CHAT_MODEL` | `gpt-4o-mini` | 답변과 Agent 판단에 쓰는 채팅 모델 |
 | `OPENAI_EMBEDDING_MODEL` | `text-embedding-3-small` | 글 청크와 질문을 벡터로 바꾸는 임베딩 모델. 바꾸면 `seed`를 다시 돌려 임베딩을 새로 만들어야 해요 |
 | `RAG_TOP_K` | `5` | 검색해서 LLM에 넘길 글의 개수 |
