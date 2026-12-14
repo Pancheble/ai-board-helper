@@ -311,3 +311,46 @@ register(
         run=suggest_tags,
     )
 )
+
+
+def summarize_thread(
+    db: sqlite3.Connection, args: dict[str, Any], llm: LLMClient | None
+) -> dict[str, Any]:
+    if llm is None:
+        raise ToolError("INTERNAL_ERROR", "LLM이 연결되지 않았어요")
+    # get_post가 없는 글은 NOT_FOUND로 끊는다. 댓글이 없으면 본문만 보낸다.
+    post = get_post(db, args, llm)
+    reply = llm.chat(
+        [
+            {
+                "role": "system",
+                "content": "게시글 본문과 댓글 흐름을 짧게 요약하세요. 댓글이 없으면 본문만 요약하세요.",
+            },
+            {
+                "role": "user",
+                "content": json.dumps(
+                    {
+                        "title": post["title"],
+                        "body": post["body"],
+                        "comments": [
+                            {"author": c["author"], "body": c["body"]} for c in post["comments"]
+                        ],
+                    },
+                    ensure_ascii=False,
+                ),
+            },
+        ]
+    ).content
+    if not reply or not reply.strip():
+        raise ToolError("INTERNAL_ERROR", "요약을 만들지 못했어요")
+    return {"summary": reply.strip()}
+
+
+register(
+    Tool(
+        name="summarize_thread",
+        description="게시글 하나의 본문과 댓글 흐름을 요약한다. 댓글이 없으면 본문만 요약한다.",
+        params={"post_id": Param("int", required=True, minimum=1)},
+        run=summarize_thread,
+    )
+)
